@@ -202,7 +202,7 @@ def main(day=None):
     global SRC
     snaps = szse_snapshot_take(day)
     SRC = szse_snapshot_load(True)[1]
-    lines += ["## ETF 一级市场份额（一倍量 = 2025 年末峰值 × 0.1%；≈ 表示深交所值来自腾讯总市值估算，精度约 ±0.1 亿份）", "", "| 代码 | 标的 | 份额(亿份) | 变化(万份) | 倍量 | 方向 | 十倍量 | 汇金仓位区间 |", "|---|---|---|---|---|---|---|---|"]
+    lines += ["## ETF 一级市场份额（一倍量 = 2025 年末峰值 × 0.1%；≈ 表示深交所值来自腾讯总市值估算，精度约 ±0.1 亿份）", "", "历史基准模型区间：B = 当日 ETF 总份额 ÷ 2025 年末峰值份额；A = 2025 年报汇金占比。区间为 [max(B−(1−A), 0), B]，分母不是当日总份额，不代表汇金实际持仓比例。B > 1 时标记超历史基准，保留原值供核查。", "", "| 代码 | 标的 | 份额(亿份) | 变化(万份) | 倍量 | 方向 | 十倍量 | 历史基准模型区间（非实际持仓） |", "|---|---|---|---|---|---|---|---|"]
     mult = {}; n_ten_in = n_ten_out = 0; total = 0.0
     for code, (name, ex, base, A) in ETF.items():
         approx = ""
@@ -217,7 +217,9 @@ def main(day=None):
             lines.append(f"| {code} | {name} | {cur/1e4:.1f} | 无前值 | | | | |"); continue
         chg = cur - pv; m = chg / (base * 0.001); mult[code] = m
         B = cur / base
-        rng = f"{max(B-(1-A),0)*100:.1f}%–{B*100:.1f}%" if A else "—"
+        rng = f"{max(B-(1-A),0)*100:.1f}%–{B*100:.1f}%" if A is not None else "—"
+        if A is not None and B > 1:
+            rng += " ⚠️ 超历史基准"
         ten = "✅" if abs(m) >= 10 else ""
         if code in ETF and A is not None:   # 只把 UP 主篮子里的 7 只计入整体倍量; 嘉实/华夏三只只做交叉验证
             total += m
@@ -276,7 +278,8 @@ def main(day=None):
                 cumzx += sum(next((v[3] - v[1] for n, v in fa[p][0].items() if n.startswith("中信期货")), 0) for p in PRODUCTS)
         lines.append(f"中信四品种净空Δ合计 **{zx_tot:+d} 手**（ΔS {dS_tot:+d} / ΔL {dL_tot:+d}）；三日累计 {cumzx:+d} 手")
         lines.append(f"前 20 席位（机构）：求和法 {t20_sum:+d} 手，余额差法 **{t20_bal:+d} 手**；三日累计余额差 {cum20:+d} 手")
-        fut_sig = "看涨" if dS_tot >= FUT_BIG and dL_tot < FUT_BIG else "看跌" if dL_tot >= FUT_BIG and dS_tot < FUT_BIG else "无"
+        # 到期周及到期后首个交易日仅记录数据，不产生方向信号。
+        fut_sig = "仅记录（到期周/到期次日）" if roll else ("看涨" if dS_tot >= FUT_BIG and dL_tot < FUT_BIG else "看跌" if dL_tot >= FUT_BIG and dS_tot < FUT_BIG else "无")
         lines.append(f"**期货信号（2.0 原文：空单 ≥5000 手看涨 / 多单 ≥5000 手看跌）：{fut_sig}**" + ("　⚠️ 到期周或到期次日（%s 到期），移仓/摘牌影响，数据失真" % (exp if (exp - d0).days >= 0 else exp_prev) if roll else ""))
     else:
         fut_sig = "无数据"; roll = False
@@ -286,7 +289,7 @@ def main(day=None):
     # ---- 综合 ----
     main_sig = etf_sig if regime == "下跌行情" else fut_sig
     lines += ["## 综合（3.0：延迟执行，T+1 或 T+2 尾盘）", f"主信号来源：{'ETF 份额' if regime=='下跌行情' else '期货'} → **{main_sig}**；次信号：{fut_sig if regime=='下跌行情' else etf_sig}",
-              f"仓位上限（沪深300ETF 汇金区间上限）：**{sh['510300']/ETF['510300'][2]*100:.0f}%**", ""]
+              f"模型仓位上限（510300 历史基准比率，非实际汇金持仓）：**{sh['510300']/ETF['510300'][2]*100:.0f}%**" + (" ⚠️ 超历史基准，不可视为实际仓位上限" if sh['510300'] > ETF['510300'][2] else ""), ""]
     text = "\n".join(lines)
     open(os.path.join(REPORTS, f"{day}.md"), "w", encoding="utf-8").write(text)
     open(os.path.join(HERE, "latest.md"), "w", encoding="utf-8").write(text)
